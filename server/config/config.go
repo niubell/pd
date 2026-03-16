@@ -39,6 +39,7 @@ import (
 	"github.com/tikv/pd/pkg/errs"
 	rm "github.com/tikv/pd/pkg/mcs/resourcemanager/server"
 	sc "github.com/tikv/pd/pkg/schedule/config"
+	s3storage "github.com/tikv/pd/pkg/storage/s3"
 	"github.com/tikv/pd/pkg/utils/configutil"
 	"github.com/tikv/pd/pkg/utils/grpcutil"
 	"github.com/tikv/pd/pkg/utils/metricutil"
@@ -205,11 +206,14 @@ const (
 
 	defaultLeaderPriorityCheckInterval = time.Minute
 
-	defaultUseRegionStorage  = true
-	defaultFlowRoundByDigit  = 3 // KB
-	maxTraceFlowRoundByDigit = 5 // 0.1 MB
-	defaultMaxResetTSGap     = 24 * time.Hour
-	defaultKeyType           = "table"
+	defaultUseRegionStorage     = true
+	defaultFlowRoundByDigit     = 3 // KB
+	maxTraceFlowRoundByDigit    = 5 // 0.1 MB
+	defaultMaxResetTSGap        = 24 * time.Hour
+	defaultKeyType              = "table"
+	defaultKeyspaceS3Bucket     = "pd-keyspace"
+	defaultRegionStorageBackend = "leveldb"
+	defaultRegionS3Bucket       = "pd-region-meta"
 
 	// DefaultMinResolvedTSPersistenceInterval is the default value of min resolved ts persistent interval.
 	DefaultMinResolvedTSPersistenceInterval = time.Second
@@ -493,11 +497,28 @@ func (c *Config) String() string {
 	return string(data)
 }
 
+// RegionStorageBackend defines the backend for region meta storage.
+type RegionStorageBackend string
+
+const (
+	// RegionStorageBackendEtcd uses etcd for region meta storage.
+	RegionStorageBackendEtcd RegionStorageBackend = "etcd"
+	// RegionStorageBackendLevelDB uses local LevelDB for region meta storage.
+	RegionStorageBackendLevelDB RegionStorageBackend = "leveldb"
+	// RegionStorageBackendS3 uses S3 for region meta storage.
+	RegionStorageBackendS3 RegionStorageBackend = "s3"
+)
+
 // PDServerConfig is the configuration for pd server.
 // NOTE: This type is exported by HTTP API. Please pay more attention when modifying it.
 type PDServerConfig struct {
 	// UseRegionStorage enables the independent region storage.
 	UseRegionStorage bool `toml:"use-region-storage" json:"use-region-storage,string"`
+	// RegionStorageBackend indicates the backend for region meta storage.
+	// Supported values: "etcd", "leveldb", "s3". Default: "leveldb".
+	RegionStorageBackend RegionStorageBackend `toml:"region-storage-backend" json:"region-storage-backend"`
+	// RegionStorageS3 is the S3 config when RegionStorageBackend is "s3".
+	RegionStorageS3 s3storage.Config `toml:"region-storage-s3" json:"region-storage-s3"`
 	// MaxResetTSGap is the max gap to reset the TSO.
 	MaxResetTSGap typeutil.Duration `toml:"max-gap-reset-ts" json:"max-gap-reset-ts"`
 	// KeyType is option to specify the type of keys.
@@ -530,6 +551,9 @@ func (c *PDServerConfig) adjust(meta *configutil.ConfigMetaData) error {
 	configutil.AdjustDuration(&c.MaxResetTSGap, defaultMaxResetTSGap)
 	if !meta.IsDefined("use-region-storage") {
 		c.UseRegionStorage = defaultUseRegionStorage
+	}
+	if err := c.normalizeRegionStorage(meta); err != nil {
+		return err
 	}
 	if !meta.IsDefined("key-type") {
 		c.KeyType = defaultKeyType
@@ -590,6 +614,83 @@ func migrateConfigurationFromFile(meta *configutil.ConfigMetaData) error {
 	return nil
 }
 
+func (c *PDServerConfig) normalizeRegionStorage(meta *configutil.ConfigMetaData) error {
+	backendDefined := false
+	useRegionDefined := false
+	if meta != nil {
+		backendDefined = meta.IsDefined("region-storage-backend")
+		useRegionDefined = meta.IsDefined("use-region-storage")
+	}
+	backend := strings.ToLower(string(c.RegionStorageBackend))
+	if backend == "" {
+		backend = defaultRegionStorageBackend
+	}
+
+	if backendDefined {
+		c.RegionStorageBackend = RegionStorageBackend(backend)
+	} else if useRegionDefined {
+		if c.UseRegionStorage {
+			c.RegionStorageBackend = RegionStorageBackendLevelDB
+		} else {
+			c.RegionStorageBackend = RegionStorageBackendEtcd
+		}
+	} else {
+		c.RegionStorageBackend = RegionStorageBackend(backend)
+	}
+
+	if useRegionDefined && backendDefined {
+		if (c.UseRegionStorage && c.RegionStorageBackend == RegionStorageBackendEtcd) ||
+			(!c.UseRegionStorage && c.RegionStorageBackend != RegionStorageBackendEtcd) {
+			return errors.Errorf("config item use-region-storage and region-storage-backend are conflict")
+		}
+	}
+
+	if c.RegionStorageBackend == RegionStorageBackendS3 && c.RegionStorageS3.Bucket == "" {
+		c.RegionStorageS3.Bucket = defaultRegionS3Bucket
+	}
+	c.UseRegionStorage = c.RegionStorageBackend != RegionStorageBackendEtcd
+	return nil
+}
+
+// NormalizeRegionStorageForUpdate normalizes region storage fields for API updates.
+func (c *PDServerConfig) NormalizeRegionStorageForUpdate(old *PDServerConfig) error {
+	backend := strings.ToLower(string(c.RegionStorageBackend))
+	if backend == "" {
+		backend = defaultRegionStorageBackend
+	}
+	c.RegionStorageBackend = RegionStorageBackend(backend)
+
+	backendChanged := true
+	useChanged := true
+	if old != nil {
+		backendChanged = !strings.EqualFold(string(old.RegionStorageBackend), backend)
+		useChanged = old.UseRegionStorage != c.UseRegionStorage
+	}
+
+	switch {
+	case backendChanged && useChanged:
+		if (c.UseRegionStorage && c.RegionStorageBackend == RegionStorageBackendEtcd) ||
+			(!c.UseRegionStorage && c.RegionStorageBackend != RegionStorageBackendEtcd) {
+			return errors.Errorf("use-region-storage and region-storage-backend are conflict")
+		}
+	case backendChanged:
+		c.UseRegionStorage = c.RegionStorageBackend != RegionStorageBackendEtcd
+	case useChanged:
+		if c.UseRegionStorage {
+			c.RegionStorageBackend = RegionStorageBackendLevelDB
+		} else {
+			c.RegionStorageBackend = RegionStorageBackendEtcd
+		}
+	default:
+		c.UseRegionStorage = c.RegionStorageBackend != RegionStorageBackendEtcd
+	}
+
+	if c.RegionStorageBackend == RegionStorageBackendS3 && c.RegionStorageS3.Bucket == "" {
+		c.RegionStorageS3.Bucket = defaultRegionS3Bucket
+	}
+	return nil
+}
+
 // Clone returns a cloned PD server config.
 func (c *PDServerConfig) Clone() *PDServerConfig {
 	runtimeServices := append(c.RuntimeServices[:0:0], c.RuntimeServices...)
@@ -610,6 +711,23 @@ func (c *PDServerConfig) Validate() error {
 	}
 	if c.KeyType != "table" && c.KeyType != "raw" && c.KeyType != "txn" {
 		return errors.Errorf("key-type %v is invalid", c.KeyType)
+	}
+	backend := c.RegionStorageBackend
+	if backend == "" {
+		backend = RegionStorageBackend(defaultRegionStorageBackend)
+	}
+	switch backend {
+	case RegionStorageBackendEtcd, RegionStorageBackendLevelDB, RegionStorageBackendS3:
+	default:
+		return errors.Errorf("region-storage-backend %v is invalid", c.RegionStorageBackend)
+	}
+	if backend == RegionStorageBackendS3 {
+		if c.RegionStorageS3.Region == "" {
+			return errors.New("s3 region is required when region storage backend is s3")
+		}
+		if c.RegionStorageS3.Bucket == "" {
+			return errors.New("s3 bucket is required when region storage backend is s3")
+		}
 	}
 	if c.FlowRoundByDigit < 0 {
 		return errs.ErrConfigItem.GenWithStack("flow round by digit cannot be negative number")
@@ -873,6 +991,8 @@ func (c *MicroserviceConfig) IsResourceManagerFallbackEnabled() bool {
 type KeyspaceConfig struct {
 	// PreAlloc contains the keyspace to be allocated during keyspace manager initialization.
 	PreAlloc []string `toml:"pre-alloc" json:"pre-alloc"`
+	// Storage configures the backend for keyspace metadata.
+	Storage KeyspaceStorageConfig `toml:"storage" json:"storage"`
 	// WaitRegionSplit indicates whether to wait for the region split to complete
 	WaitRegionSplit bool `toml:"wait-region-split" json:"wait-region-split"`
 	// WaitRegionSplitTimeout indicates the max duration to wait region split.
@@ -881,8 +1001,36 @@ type KeyspaceConfig struct {
 	CheckRegionSplitInterval typeutil.Duration `toml:"check-region-split-interval" json:"check-region-split-interval"`
 }
 
+// KeyspaceStorageBackend defines the backend used by keyspace storage.
+type KeyspaceStorageBackend string
+
+const (
+	// KeyspaceStorageBackendEtcd uses etcd for keyspace metadata.
+	KeyspaceStorageBackendEtcd KeyspaceStorageBackend = "etcd"
+	// KeyspaceStorageBackendS3 uses S3-compatible object storage for keyspace metadata.
+	KeyspaceStorageBackendS3 KeyspaceStorageBackend = "s3"
+)
+
+// KeyspaceStorageConfig configures the backend for keyspace metadata storage.
+type KeyspaceStorageConfig struct {
+	Backend KeyspaceStorageBackend `toml:"backend" json:"backend"`
+	S3      s3storage.Config       `toml:"s3" json:"s3"`
+}
+
 // Validate checks if keyspace config falls within acceptable range.
 func (c *KeyspaceConfig) Validate() error {
+	switch c.Storage.Backend {
+	case "", KeyspaceStorageBackendEtcd:
+	case KeyspaceStorageBackendS3:
+		if c.Storage.S3.Region == "" {
+			return errors.New("[keyspace] s3 region is required when backend is s3")
+		}
+		if c.Storage.S3.Bucket == "" {
+			return errors.New("[keyspace] s3 bucket is required when backend is s3")
+		}
+	default:
+		return errors.New("[keyspace] invalid storage backend")
+	}
 	if c.CheckRegionSplitInterval.Duration > maxCheckRegionSplitInterval || c.CheckRegionSplitInterval.Duration < minCheckRegionSplitInterval {
 		return errors.New(fmt.Sprintf("[keyspace] check-region-split-interval should between %v and %v",
 			minCheckRegionSplitInterval, maxCheckRegionSplitInterval))
@@ -902,6 +1050,15 @@ func (c *KeyspaceConfig) adjust(meta *configutil.ConfigMetaData) {
 	}
 	if !meta.IsDefined("check-region-split-interval") {
 		c.CheckRegionSplitInterval = typeutil.NewDuration(defaultCheckRegionSplitInterval)
+	}
+	if !meta.Child("storage").IsDefined("backend") && c.Storage.Backend == "" {
+		c.Storage.Backend = KeyspaceStorageBackendEtcd
+	}
+	if c.Storage.Backend != "" {
+		c.Storage.Backend = KeyspaceStorageBackend(strings.ToLower(string(c.Storage.Backend)))
+	}
+	if !meta.Child("storage", "s3").IsDefined("bucket") && c.Storage.S3.Bucket == "" {
+		c.Storage.S3.Bucket = defaultKeyspaceS3Bucket
 	}
 }
 

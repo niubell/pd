@@ -57,3 +57,9 @@ type Election interface {
 	// GetLeadership returns the leadership of the member.
 	GetLeadership() *election.Leadership
 }
+
+// ExpectedPrimaryInfo provides the data needed to keep expected primary alive.
+type ExpectedPrimaryInfo interface {
+	MemberValue() string
+	ParticipantString() string
+}

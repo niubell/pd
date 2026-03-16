@@ -30,6 +30,10 @@ type ServiceConfig interface {
 	GetListenAddr() string
 	// GetAdvertiseListenAddr returns the AdvertiseListenAddr
 	GetAdvertiseListenAddr() string
+	// GetTSOStorageBackend returns the backend for TSO primary election and timestamp persistence.
+	GetTSOStorageBackend() StorageBackend
+	// GetTSOS3Config returns the S3 configuration when S3 backend is enabled.
+	GetTSOS3Config() S3Config
 	// TSO-related configuration
 	Config
 }

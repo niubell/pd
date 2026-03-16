@@ -1248,6 +1248,7 @@ func (suite *configTestSuite) checkPDServerConfig(cluster *pdTests.TestCluster) 
 	re.NoError(json.Unmarshal(output, &conf))
 
 	re.True(conf.UseRegionStorage)
+	re.Equal(config.RegionStorageBackendLevelDB, conf.RegionStorageBackend)
 	re.Equal(24*time.Hour, conf.MaxResetTSGap.Duration)
 	re.Equal("table", conf.KeyType)
 	re.Equal(typeutil.StringSlice([]string{}), conf.RuntimeServices)

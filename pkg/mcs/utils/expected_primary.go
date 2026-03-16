@@ -85,7 +85,7 @@ func KeepExpectedPrimaryAlive(
 	exitPrimary chan<- struct{},
 	leaseTimeout int64,
 	msParam *keypath.MsParam,
-	m *member.Participant) (*election.Lease, error) {
+	m member.ExpectedPrimaryInfo) (*election.Lease, error) {
 	log.Info("primary start to watch the expected primary",
 		zap.String("service", msParam.ServiceName), zap.String("primary-value", m.ParticipantString()))
 	service := fmt.Sprintf("%s expected primary", msParam.ServiceName)

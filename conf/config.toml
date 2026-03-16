@@ -108,6 +108,19 @@
 # metric-storage = ""
 ## There are some values supported: "auto", "none", or a specific address, default: "auto".
 # dashboard-address = "auto"
+## Region storage backend for region meta. Options: "leveldb", "etcd", "s3". Default: "leveldb".
+region-storage-backend = "s3"
+## S3 config for region storage when backend is "s3".
+[pd-server.region-storage-s3]
+region = "us-east-1"
+bucket = "pd-region-meta"
+prefix = "pd/region-meta/cluster-1"
+endpoint = "http://localhost:8333"
+# force-path-style = false
+# role-arn = ""
+access-key = "admin"
+secret-access-key = "key"
+# session-token = ""
 
 [schedule]
 ## Controls the size limit of Region Merge.
@@ -213,3 +226,22 @@
 ## Example:
 ## pre-alloc = ["admin", "user1", "user2"]
 # pre-alloc = []
+
+## storage config for keyspace metadata.
+## backend can be "etcd" or "s3".
+[keyspace.storage]
+backend = "s3"
+#
+[keyspace.storage.s3]
+## Required when backend = "s3".
+region = "us-east-1"
+bucket = "pd-keyspace"
+prefix = "pd/keyspace/cluster-1"
+## Optional S3-compatible endpoint and path-style switch.
+endpoint = "http://localhost:8333" 
+# force-path-style = false
+## Optional role assumption and static credentials.
+# role-arn = ""
+access-key = "admin"
+secret-access-key = "key"
+# session-token = ""

@@ -16,6 +16,9 @@ package storage
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"sync/atomic"
 
 	clientv3 "go.etcd.io/etcd/client/v3"
@@ -26,6 +29,7 @@ import (
 	"github.com/tikv/pd/pkg/encryption"
 	"github.com/tikv/pd/pkg/storage/endpoint"
 	"github.com/tikv/pd/pkg/storage/kv"
+	s3storage "github.com/tikv/pd/pkg/storage/s3"
 	"github.com/tikv/pd/pkg/utils/keypath"
 	"github.com/tikv/pd/pkg/utils/syncutil"
 )
@@ -73,6 +77,33 @@ func NewRegionStorageWithLevelDBBackend(
 		return nil, err
 	}
 	return newRegionStorage(levelDBBackend), nil
+}
+
+// NewRegionStorageWithS3 creates a region storage backed by S3.
+func NewRegionStorageWithS3(
+	ctx context.Context,
+	cfg s3storage.Config,
+	clusterID uint64,
+	ekm *encryption.Manager,
+) (endpoint.RegionStorage, error) {
+	if cfg.Region == "" {
+		return nil, errors.New("s3 region is required when region storage backend is s3")
+	}
+	if cfg.Bucket == "" {
+		return nil, errors.New("s3 bucket is required when region storage backend is s3")
+	}
+	prefix := strings.Trim(cfg.Prefix, "/")
+	if prefix == "" {
+		if clusterID == 0 {
+			return nil, errors.New("cluster id is not initialized; set region s3 prefix explicitly")
+		}
+		prefix = fmt.Sprintf("pd/region/cluster-%d", clusterID)
+	}
+	store, err := s3storage.NewObjectStore(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	return newS3RegionStorage(ctx, store, prefix, ekm), nil
 }
 
 type regionSource int
@@ -127,6 +158,9 @@ func TrySwitchRegionStorage(s Storage, useLocalRegionStorage bool) endpoint.Regi
 	if useLocalRegionStorage {
 		// Switch the region storage to regionStorage, all region info will be read/saved by the internal
 		// regionStorage, and in most cases it's LevelDB-backend.
+		if ps.regionStorage == nil {
+			return nil
+		}
 		ps.useRegionStorage.Store(true)
 		return ps.regionStorage
 	}
@@ -220,7 +254,7 @@ func AreRegionsLoaded(s Storage) bool {
 	ps.mu.RLock()
 	defer ps.mu.RUnlock()
 	if ps.useRegionStorage.Load() {
-		return ps.regionLoaded == fromLeveldb
+		return ps.regionLoaded != unloaded
 	}
 	return ps.regionLoaded == fromEtcd
 }

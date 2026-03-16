@@ -51,6 +51,15 @@ const (
 	updateTSORetryInterval = 50 * time.Millisecond
 )
 
+type primaryWatcher interface {
+	Watch(ctx context.Context)
+	String() string
+}
+
+type primaryLeaseKeeper interface {
+	KeepAlive(context.Context)
+}
+
 // Allocator is the global single point TSO allocator.
 type Allocator struct {
 	ctx    context.Context
@@ -226,8 +235,28 @@ func (a *Allocator) primaryElectionLoop() {
 			return
 		default:
 		}
-		m := a.member.(*member.Participant)
-		primary, checkAgain := m.CheckPrimary()
+		var (
+			primary    primaryWatcher
+			checkAgain bool
+		)
+		switch m := a.member.(type) {
+		case *member.Participant:
+			p, again := m.CheckPrimary()
+			checkAgain = again
+			if p != nil {
+				primary = p
+			}
+		case *s3Participant:
+			p, again := m.CheckPrimary()
+			checkAgain = again
+			if p != nil {
+				primary = p
+			}
+		default:
+			log.Error("unsupported tso primary election member", a.logFields...)
+			time.Sleep(200 * time.Millisecond)
+			continue
+		}
 		if checkAgain {
 			continue
 		}
@@ -248,9 +277,13 @@ func (a *Allocator) primaryElectionLoop() {
 		// skip campaign the primary if the expected primary is not empty and not equal to the current memberValue.
 		// expected primary ONLY SET BY `{service}/primary/transfer` API.
 		if len(expectedPrimary) > 0 && !strings.Contains(a.member.MemberValue(), expectedPrimary) {
+			curMemberValue := ""
+			if info, ok := a.member.(member.ExpectedPrimaryInfo); ok {
+				curMemberValue = info.ParticipantString()
+			}
 			log.Info("skip campaigning of tso primary and check later", append(a.logFields,
 				zap.String("expected-primary-id", expectedPrimary),
-				zap.String("cur-member-value", m.ParticipantString()))...)
+				zap.String("cur-member-value", curMemberValue))...)
 			time.Sleep(200 * time.Millisecond)
 			continue
 		}
@@ -270,7 +303,7 @@ func (a *Allocator) campaignPrimary() {
 			log.Info("campaign tso primary meets error due to pre-check campaign failed, the tso keyspace group may be in split",
 				a.logFields...)
 		} else {
-			log.Error("campaign tso primary meets error due to etcd error", append(a.logFields, errs.ZapError(err))...)
+			log.Error("campaign tso primary meets error due to backend error", append(a.logFields, errs.ZapError(err))...)
 		}
 		return
 	}
@@ -287,7 +320,11 @@ func (a *Allocator) campaignPrimary() {
 	})
 
 	// maintain the leadership, after this, TSO can be service.
-	a.member.GetLeadership().Keep(ctx)
+	if keeper, ok := a.member.(primaryLeaseKeeper); ok {
+		keeper.KeepAlive(ctx)
+	} else if leadership := a.member.GetLeadership(); leadership != nil {
+		leadership.Keep(ctx)
+	}
 	log.Info("campaign tso primary ok", a.logFields...)
 
 	log.Info("initializing the tso allocator")
@@ -302,11 +339,16 @@ func (a *Allocator) campaignPrimary() {
 
 	// check expected primary and watch the primary.
 	exitPrimary := make(chan struct{})
+	expectedPrimaryInfo, ok := a.member.(member.ExpectedPrimaryInfo)
+	if !ok {
+		log.Error("tso primary does not provide expected primary info", a.logFields...)
+		return
+	}
 	primaryLease, err := mcsutils.KeepExpectedPrimaryAlive(ctx, a.member.Client(), exitPrimary,
 		lease, &keypath.MsParam{
 			ServiceName: constant.TSOServiceName,
 			GroupID:     a.keyspaceGroupID,
-		}, a.member.(*member.Participant))
+		}, expectedPrimaryInfo)
 	if err != nil {
 		log.Error("prepare tso primary watch error", append(a.logFields, errs.ZapError(err))...)
 		return
@@ -376,7 +418,14 @@ func (a *Allocator) isPrimaryElected() bool {
 	if a == nil || a.member == nil {
 		return false
 	}
-	return a.member.(*member.Participant).IsPrimaryElected()
+	switch m := a.member.(type) {
+	case *member.Participant:
+		return m.IsPrimaryElected()
+	case *s3Participant:
+		return m.IsPrimaryElected()
+	default:
+		return false
+	}
 }
 
 // GetExpectedPrimaryLease returns the expected primary lease.

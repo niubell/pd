@@ -28,6 +28,8 @@ type TestServiceConfig struct {
 	BackendEndpoints          string              // Backend endpoints of the service.
 	ListenAddr                string              // Address the service listens on.
 	AdvertiseListenAddr       string              // Address the service advertises to the clients.
+	TSOStorageBackend         StorageBackend      // Backend used for primary election and timestamp persistence.
+	TSOS3Config               S3Config            // S3 configuration for TSO storage backend.
 	LeaderLease               int64               // Leader lease.
 	TSOUpdatePhysicalInterval time.Duration       // Interval to update TSO in physical storage.
 	TSOSaveInterval           time.Duration       // Interval to save TSO to physical storage.
@@ -53,6 +55,19 @@ func (c *TestServiceConfig) GetListenAddr() string {
 // GetAdvertiseListenAddr returns the AdvertiseListenAddr field of TestServiceConfig.
 func (c *TestServiceConfig) GetAdvertiseListenAddr() string {
 	return c.AdvertiseListenAddr
+}
+
+// GetTSOStorageBackend returns the backend used by the TSO service.
+func (c *TestServiceConfig) GetTSOStorageBackend() StorageBackend {
+	if c.TSOStorageBackend == "" {
+		return StorageBackendEtcd
+	}
+	return c.TSOStorageBackend
+}
+
+// GetTSOS3Config returns the S3 configuration for the TSO storage backend.
+func (c *TestServiceConfig) GetTSOS3Config() S3Config {
+	return c.TSOS3Config
 }
 
 // GetLease returns the LeaderLease field of TestServiceConfig.

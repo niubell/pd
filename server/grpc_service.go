@@ -1586,7 +1586,8 @@ func (s *GrpcServer) QueryRegion(stream pdpb.PD_QueryRegionServer) error {
 			}
 		} else {
 			rc = s.cluster
-			if !rc.GetRegionSyncer().IsRunning() {
+			syncer := rc.GetRegionSyncer()
+			if syncer == nil || !syncer.IsRunning() {
 				resp := &pdpb.QueryRegionResponse{
 					Header: grpcutil.RegionNotFound(),
 				}
@@ -2046,7 +2047,11 @@ func (s *GrpcServer) SyncRegions(stream pdpb.PD_SyncRegionsServer) error {
 	if ctx == nil {
 		return errs.ErrNotStarted
 	}
-	return s.cluster.GetRegionSyncer().Sync(ctx, stream)
+	syncer := s.cluster.GetRegionSyncer()
+	if syncer == nil {
+		return errs.ErrNotStarted
+	}
+	return syncer.Sync(ctx, stream)
 }
 
 // GetOperator gets information about the operator belonging to the specify region.
@@ -2674,7 +2679,8 @@ func (s *GrpcServer) getRaftCluster(isFollower bool) (*cluster.RaftCluster, *pdp
 	var rc *cluster.RaftCluster
 	if isFollower {
 		rc = s.cluster
-		if !rc.GetRegionSyncer().IsRunning() {
+		syncer := rc.GetRegionSyncer()
+		if syncer == nil || !syncer.IsRunning() {
 			return nil, grpcutil.RegionNotFound()
 		}
 	} else {

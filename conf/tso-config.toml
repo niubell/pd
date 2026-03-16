@@ -1,0 +1,35 @@
+# TSO Microservice Configuration (pd-tso-server).
+# This file is a sample for TSO service, not PD server.
+
+## Endpoints for the PD/etcd cluster.
+backend-endpoints = "http://127.0.0.1:2379"
+
+## TSO listen address.
+listen-addr = "http://0.0.0.0:3379"
+## Advertise listen address to other components.
+advertise-listen-addr = "http://127.0.0.1:3379"
+
+## TSO storage backend configuration.
+[tso-storage]
+backend = "s3"
+
+[tso-storage.s3]
+## Required when backend = "s3".
+region = "us-east-1"
+bucket = "pd-tso"
+
+## Optional prefix. If empty, pd will use "pd/tso/cluster-<clusterID>" when clusterID is initialized.
+prefix = "pd/tso/cluster-1"
+
+## Optional S3-compatible endpoint and path-style switch.
+## For MinIO: default API port is 9000, set endpoint = "http://localhost:9000" and force-path-style = true.
+endpoint = "http://localhost:8333"
+# force-path-style = false
+
+## Optional static credentials. If set, access-key and secret-access-key must both be present.
+access-key = "admin"
+secret-access-key = "key"
+# session-token = "..."
+
+## Optional AssumeRole (uses static credentials or default AWS SDK chain as base credentials).
+# role-arn = "arn:aws:iam::123456789012:role/your-role"

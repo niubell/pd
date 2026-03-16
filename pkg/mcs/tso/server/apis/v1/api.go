@@ -34,7 +34,6 @@ import (
 	tsoserver "github.com/tikv/pd/pkg/mcs/tso/server"
 	"github.com/tikv/pd/pkg/mcs/utils"
 	mcs "github.com/tikv/pd/pkg/mcs/utils/constant"
-	"github.com/tikv/pd/pkg/member"
 	"github.com/tikv/pd/pkg/storage/endpoint"
 	"github.com/tikv/pd/pkg/utils/apiutil"
 	"github.com/tikv/pd/pkg/utils/apiutil/multiservicesapi"
@@ -237,7 +236,7 @@ func getHealth(c *gin.Context) {
 		c.String(http.StatusInternalServerError, err.Error())
 		return
 	}
-	if allocator.GetMember().(*member.Participant).IsPrimaryElected() {
+	if m, ok := allocator.GetMember().(interface{ IsPrimaryElected() bool }); ok && m.IsPrimaryElected() {
 		c.String(http.StatusOK, "ok")
 		return
 	}
@@ -266,10 +265,25 @@ func getKeyspaceGroupMembers(c *gin.Context) {
 				zap.Uint32("keyspace-group-id", id), zap.Error(err))
 			continue
 		}
-		m := allocator.GetMember().(*member.Participant)
+		m, ok := allocator.GetMember().(interface {
+			IsServing() bool
+			GetPrimaryID() uint64
+			GetMember() any
+		})
+		if !ok {
+			log.Error("failed to get tso member info",
+				zap.Uint32("keyspace-group-id", id))
+			continue
+		}
+		participant, ok := m.GetMember().(*tsopb.Participant)
+		if !ok {
+			log.Error("failed to cast tso member info",
+				zap.Uint32("keyspace-group-id", id))
+			continue
+		}
 		members[id] = &KeyspaceGroupMember{
 			Group:     group,
-			Member:    m.GetMember().(*tsopb.Participant),
+			Member:    participant,
 			IsPrimary: m.IsServing(),
 			PrimaryID: m.GetPrimaryID(),
 		}

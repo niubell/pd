@@ -566,6 +566,23 @@ func (o *PersistOptions) IsUseRegionStorage() bool {
 	return o.GetPDServerConfig().UseRegionStorage
 }
 
+// GetRegionStorageBackend returns the configured region storage backend.
+func (o *PersistOptions) GetRegionStorageBackend() RegionStorageBackend {
+	backend := o.GetPDServerConfig().RegionStorageBackend
+	if backend != "" {
+		return backend
+	}
+	if o.GetPDServerConfig().UseRegionStorage {
+		return RegionStorageBackendLevelDB
+	}
+	return RegionStorageBackendEtcd
+}
+
+// IsRegionStorageLocal returns whether the region storage backend is local LevelDB.
+func (o *PersistOptions) IsRegionStorageLocal() bool {
+	return o.GetRegionStorageBackend() == RegionStorageBackendLevelDB
+}
+
 // GetServerMemoryLimit gets ServerMemoryLimit config.
 func (o *PersistOptions) GetServerMemoryLimit() float64 {
 	return o.GetPDServerConfig().ServerMemoryLimit

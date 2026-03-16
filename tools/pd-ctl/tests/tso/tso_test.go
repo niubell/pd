@@ -15,13 +15,16 @@
 package tso_test
 
 import (
+	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
+	pdTests "github.com/tikv/pd/tests"
 	ctl "github.com/tikv/pd/tools/pd-ctl/pdctl"
 	"github.com/tikv/pd/tools/pd-ctl/tests"
 )
@@ -59,4 +62,29 @@ func TestTSO(t *testing.T) {
 	physicalTime = time.Unix(int64(physical/1000), int64(physical%1000)*time.Millisecond.Nanoseconds())
 	str = fmt.Sprintln("system: ", physicalTime) + fmt.Sprintln("logic:  ", logicalTime)
 	re.Equal(string(output), str)
+}
+
+func TestTSOCurrent(t *testing.T) {
+	re := require.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	tc, err := pdTests.NewTestCluster(ctx, 1)
+	re.NoError(err)
+	defer tc.Destroy()
+	err = tc.RunInitialServers()
+	re.NoError(err)
+	tc.WaitLeader()
+	leaderServer := tc.GetLeaderServer()
+	re.NoError(leaderServer.BootstrapCluster())
+
+	pdAddr := tc.GetConfig().GetClientURL()
+	cmd := ctl.GetRootCmd()
+
+	output, err := tests.ExecuteCommand(cmd, "-u", pdAddr, "tso", "current")
+	re.NoError(err)
+	tsStr := strings.TrimSpace(string(output))
+	ts, err := strconv.ParseUint(tsStr, 10, 64)
+	re.NoError(err)
+	re.Greater(ts, uint64(0))
 }

@@ -467,13 +467,32 @@ func (s *Server) startServer(ctx context.Context) error {
 	}
 	// Initialize an etcd storage as the default storage.
 	defaultStorage := storage.NewStorageWithEtcdBackend(s.client)
-	// Initialize a specialized LevelDB storage to store the region-related meta info independently.
-	regionStorage, err := storage.NewRegionStorageWithLevelDBBackend(
-		ctx,
-		filepath.Join(s.cfg.DataDir, "region-meta"),
-		s.encryptionKeyManager)
-	if err != nil {
-		return err
+	var regionStorage endpoint.RegionStorage
+	switch s.cfg.PDServerCfg.RegionStorageBackend {
+	case config.RegionStorageBackendLevelDB:
+		// Initialize a specialized LevelDB storage to store the region-related meta info independently.
+		regionStorage, err = storage.NewRegionStorageWithLevelDBBackend(
+			ctx,
+			filepath.Join(s.cfg.DataDir, "region-meta"),
+			s.encryptionKeyManager)
+		if err != nil {
+			return err
+		}
+	case config.RegionStorageBackendS3:
+		regionStorage, err = storage.NewRegionStorageWithS3(
+			ctx,
+			s.cfg.PDServerCfg.RegionStorageS3,
+			clusterID,
+			s.encryptionKeyManager)
+		if err != nil {
+			return err
+		}
+		log.Info("region storage backend set to s3",
+			zap.String("bucket", s.cfg.PDServerCfg.RegionStorageS3.Bucket),
+			zap.String("prefix", s.cfg.PDServerCfg.RegionStorageS3.Prefix))
+	case config.RegionStorageBackendEtcd:
+	default:
+		return errors.New("invalid region storage backend")
 	}
 	s.storage = storage.NewCoreStorage(defaultStorage, regionStorage)
 	s.tsoDispatcher = tsoutil.NewTSODispatcher(tsoProxyHandleDuration, tsoProxyBatchSize)
@@ -489,10 +508,20 @@ func (s *Server) startServer(ctx context.Context) error {
 		Member: s.member.MemberValue(),
 		Step:   keyspace.AllocStep,
 	})
+	keyspaceStore := endpoint.KeyspaceStorage(s.storage)
+	if s.cfg.Keyspace.Storage.Backend == config.KeyspaceStorageBackendS3 {
+		keyspaceStore, err = storage.NewKeyspaceStorageWithS3(ctx, s.cfg.Keyspace.Storage.S3, clusterID)
+		if err != nil {
+			return err
+		}
+		log.Info("keyspace storage backend set to s3",
+			zap.String("bucket", s.cfg.Keyspace.Storage.S3.Bucket),
+			zap.String("prefix", s.cfg.Keyspace.Storage.S3.Prefix))
+	}
 	if s.IsKeyspaceGroupEnabled() {
 		s.keyspaceGroupManager = keyspace.NewKeyspaceGroupManager(s.ctx, s.storage, s.client)
 	}
-	s.keyspaceManager = keyspace.NewKeyspaceManager(s.ctx, s.storage, s.cluster, keyspaceIDAllocator, &s.cfg.Keyspace, s.keyspaceGroupManager)
+	s.keyspaceManager = keyspace.NewKeyspaceManager(s.ctx, keyspaceStore, s.cluster, keyspaceIDAllocator, &s.cfg.Keyspace, s.keyspaceGroupManager)
 	// Only start the metering writer if a valid metering config is provided.
 	if len(s.cfg.Metering.Type) > 0 {
 		s.meteringWriter, err = metering.NewWriter(s.ctx, &s.cfg.Metering, fmt.Sprintf("pd%d", s.GetMember().ID()))
@@ -1289,10 +1318,30 @@ func (s *Server) GetPDServerConfig() *config.PDServerConfig {
 
 // SetPDServerConfig sets the server config.
 func (s *Server) SetPDServerConfig(cfg config.PDServerConfig) error {
+	old := s.persistOptions.GetPDServerConfig()
+	if err := cfg.NormalizeRegionStorageForUpdate(old); err != nil {
+		return err
+	}
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	old := s.persistOptions.GetPDServerConfig()
+	oldBackend := old.RegionStorageBackend
+	if oldBackend == "" {
+		if old.UseRegionStorage {
+			oldBackend = config.RegionStorageBackendLevelDB
+		} else {
+			oldBackend = config.RegionStorageBackendEtcd
+		}
+	}
+	newBackend := cfg.RegionStorageBackend
+	if oldBackend == config.RegionStorageBackendEtcd && newBackend != config.RegionStorageBackendEtcd {
+		return errors.Errorf("changing region storage backend from %s to %s requires restart", oldBackend, newBackend)
+	}
+	if oldBackend != config.RegionStorageBackendEtcd &&
+		newBackend != config.RegionStorageBackendEtcd &&
+		oldBackend != newBackend {
+		return errors.Errorf("changing region storage backend from %s to %s requires restart", oldBackend, newBackend)
+	}
 	// See https://github.com/tikv/pd/issues/10114 for more details
 	if old.DashboardAddress != cfg.DashboardAddress {
 		switch cfg.DashboardAddress {
@@ -1654,13 +1703,15 @@ func (s *Server) leaderLoop() {
 				continue
 			}
 			syncer := s.cluster.GetRegionSyncer()
-			if s.persistOptions.IsUseRegionStorage() {
+			if s.persistOptions.IsRegionStorageLocal() && syncer != nil {
 				syncer.StartSyncWithLeader(leader.GetListenUrls()[0])
 			}
 			log.Info("start to watch pd leader", zap.Stringer("pd-leader", leader))
 			// WatchLeader will keep looping and never return unless the PD leader has changed.
 			leader.Watch(s.serverLoopCtx)
-			syncer.StopSyncWithLeader()
+			if syncer != nil {
+				syncer.StopSyncWithLeader()
+			}
 			log.Info("pd leader has changed, try to re-campaign a pd leader")
 		}
 
@@ -1844,14 +1895,11 @@ func (s *Server) reloadConfigFromKV() error {
 	s.loadRateLimitConfig()
 	s.loadGRPCRateLimitConfig()
 	s.loadKeyspaceConfig()
-	useRegionStorage := s.persistOptions.IsUseRegionStorage()
+	backend := s.persistOptions.GetRegionStorageBackend()
+	useRegionStorage := backend != config.RegionStorageBackendEtcd
 	regionStorage := storage.TrySwitchRegionStorage(s.storage, useRegionStorage)
 	if regionStorage != nil {
-		if useRegionStorage {
-			log.Info("server enable region storage")
-		} else {
-			log.Info("server disable region storage")
-		}
+		log.Info("server region storage backend updated", zap.String("backend", string(backend)))
 	}
 	return nil
 }

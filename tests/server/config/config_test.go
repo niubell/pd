@@ -404,6 +404,7 @@ func (suite *configTestSuite) checkConfigPDServer(cluster *tests.TestCluster) {
 	sc := &config.PDServerConfig{}
 	re.NoError(testutil.ReadGetJSON(re, tests.TestDialClient, addrGet, sc))
 	re.Equal(bool(true), sc.UseRegionStorage)
+	re.Equal(config.RegionStorageBackendLevelDB, sc.RegionStorageBackend)
 	re.Equal("table", sc.KeyType)
 	re.Equal(typeutil.StringSlice([]string{}), sc.RuntimeServices)
 	re.Empty(sc.MetricStorage)

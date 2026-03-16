@@ -24,6 +24,7 @@ import (
 	"go.uber.org/goleak"
 
 	"github.com/tikv/pd/pkg/mcs/utils/constant"
+	"github.com/tikv/pd/pkg/tso"
 	"github.com/tikv/pd/pkg/utils/testutil"
 )
 
@@ -46,6 +47,7 @@ func TestConfigBasic(t *testing.T) {
 	re.Equal(defaultTSOSaveInterval, cfg.TSOSaveInterval.Duration)
 	re.Equal(defaultTSOUpdatePhysicalInterval, cfg.TSOUpdatePhysicalInterval.Duration)
 	re.Equal(defaultMaxResetTSGap, cfg.MaxResetTSGap.Duration)
+	re.Equal(tso.StorageBackendEtcd, cfg.GetTSOStorageBackend())
 
 	// Test setting values.
 	cfg.Name = "test-name"
@@ -65,6 +67,7 @@ func TestConfigBasic(t *testing.T) {
 	re.Equal(time.Duration(10)*time.Second, cfg.TSOSaveInterval.Duration)
 	re.Equal(time.Duration(100)*time.Millisecond, cfg.TSOUpdatePhysicalInterval.Duration)
 	re.Equal(time.Duration(1)*time.Hour, cfg.MaxResetTSGap.Duration)
+	re.Equal(tso.StorageBackendEtcd, cfg.GetTSOStorageBackend())
 }
 
 func TestLoadFromConfig(t *testing.T) {
@@ -80,6 +83,7 @@ lease = 123
 tso-save-interval = "10s"
 tso-update-physical-interval = "100ms"
 max-gap-reset-ts = "1h"
+tso-storage.backend = "etcd"
 `
 
 	cfg := NewConfig()
@@ -96,4 +100,5 @@ max-gap-reset-ts = "1h"
 	re.Equal(time.Duration(10)*time.Second, cfg.TSOSaveInterval.Duration)
 	re.Equal(time.Duration(100)*time.Millisecond, cfg.TSOUpdatePhysicalInterval.Duration)
 	re.Equal(time.Duration(1)*time.Hour, cfg.MaxResetTSGap.Duration)
+	re.Equal(tso.StorageBackendEtcd, cfg.GetTSOStorageBackend())
 }

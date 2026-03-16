@@ -15,8 +15,10 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -77,6 +79,9 @@ type Config struct {
 	// MaxResetTSGap is the max gap to reset the TSO.
 	MaxResetTSGap typeutil.Duration `toml:"max-gap-reset-ts" json:"max-gap-reset-ts"`
 
+	// TSOStorage defines the backend for primary election and timestamp persistence.
+	TSOStorage tso.StorageConfig `toml:"tso-storage" json:"tso-storage"`
+
 	Metric metricutil.MetricConfig `toml:"metric" json:"metric"`
 
 	// WarningMsgs contains all warnings during parsing.
@@ -114,6 +119,16 @@ func (c *Config) GetListenAddr() string {
 // GetAdvertiseListenAddr returns the AdvertiseListenAddr
 func (c *Config) GetAdvertiseListenAddr() string {
 	return c.AdvertiseListenAddr
+}
+
+// GetTSOStorageBackend returns the backend for TSO primary election and timestamp persistence.
+func (c *Config) GetTSOStorageBackend() tso.StorageBackend {
+	return c.TSOStorage.Backend
+}
+
+// GetTSOS3Config returns the S3 configuration when S3 backend is enabled.
+func (c *Config) GetTSOS3Config() tso.S3Config {
+	return c.TSOStorage.S3
 }
 
 // GetLease returns the primary lease.
@@ -192,6 +207,19 @@ func (c *Config) Adjust(meta *toml.MetaData) error {
 	configutil.AdjustInt64(&c.LeaderLease, constant.DefaultLease)
 	configutil.AdjustDuration(&c.TSOSaveInterval, defaultTSOSaveInterval)
 	configutil.AdjustDuration(&c.TSOUpdatePhysicalInterval, defaultTSOUpdatePhysicalInterval)
+	if c.TSOStorage.Backend == "" {
+		c.TSOStorage.Backend = tso.StorageBackendEtcd
+	}
+	c.TSOStorage.Backend = tso.StorageBackend(strings.ToLower(string(c.TSOStorage.Backend)))
+	switch c.TSOStorage.Backend {
+	case tso.StorageBackendEtcd:
+	case tso.StorageBackendS3:
+		if err := validateS3Config(c.TSOStorage.S3); err != nil {
+			return err
+		}
+	default:
+		return errors.New("unsupported tso storage backend: " + string(c.TSOStorage.Backend))
+	}
 
 	if c.TSOUpdatePhysicalInterval.Duration > maxTSOUpdatePhysicalInterval {
 		c.TSOUpdatePhysicalInterval.Duration = maxTSOUpdatePhysicalInterval
@@ -205,6 +233,21 @@ func (c *Config) Adjust(meta *toml.MetaData) error {
 
 	c.adjustLog(configMetaData.Child("log"))
 	return c.Security.Encryption.Adjust()
+}
+
+func validateS3Config(cfg tso.S3Config) error {
+	if cfg.Region == "" {
+		return errors.New("s3 region is required when tso storage backend is s3")
+	}
+	if cfg.Bucket == "" {
+		return errors.New("s3 bucket is required when tso storage backend is s3")
+	}
+	if cfg.AccessKey == "" || cfg.SecretAccessKey == "" {
+		if cfg.AccessKey != "" || cfg.SecretAccessKey != "" || cfg.SessionToken != "" {
+			return errors.New("s3 access-key and secret-access-key must both be set when using static credentials")
+		}
+	}
+	return nil
 }
 
 func (c *Config) adjustLog(meta *configutil.ConfigMetaData) {

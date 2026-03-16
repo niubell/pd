@@ -891,6 +891,10 @@ func (c *RaftCluster) runUpdateStoreStats() {
 func (c *RaftCluster) syncRegions() {
 	defer logutil.LogPanic()
 	defer c.wg.Done()
+	if c.regionSyncer == nil {
+		log.Info("region syncer is disabled")
+		return
+	}
 	c.regionSyncer.RunServer(c.ctx, c.changedRegionNotifier())
 }
 

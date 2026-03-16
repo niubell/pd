@@ -17,6 +17,7 @@ package tso
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -67,6 +68,10 @@ const (
 	defaultPrimaryPriorityCheckInterval = 10 * time.Second
 	groupPatrolInterval                 = time.Minute
 )
+
+type campaignChecker interface {
+	SetCampaignChecker(func(*election.Leadership) bool)
+}
 
 type state struct {
 	syncutil.RWMutex
@@ -350,7 +355,10 @@ type KeyspaceGroupManager struct {
 	// which participate in the election of its keyspace group's primary, in the format of
 	// "electionNamePrefix:keyspace-group-id"
 	electionNamePrefix string
-	storage            *endpoint.StorageEndpoint
+	backend            StorageBackend
+	storage            endpoint.TSOStorage
+	etcdStorage        *endpoint.StorageEndpoint
+	s3Store            *s3RecordStore
 	// cfg is the TSO config
 	cfg ServiceConfig
 
@@ -406,12 +414,11 @@ func NewKeyspaceGroupManager(
 		electionNamePrefix:           electionNamePrefix,
 		primaryPriorityCheckInterval: defaultPrimaryPriorityCheckInterval,
 		cfg:                          cfg,
+		backend:                      cfg.GetTSOStorageBackend(),
 		groupUpdateRetryList:         make(map[uint32]*endpoint.KeyspaceGroup),
 		serviceRegistryMap:           make(map[string]string),
 		metrics:                      newKeyspaceGroupMetrics(),
 	}
-	kgm.storage = endpoint.NewStorageEndpoint(
-		kv.NewEtcdKVBase(kgm.etcdClient), nil)
 	kgm.compiledKGMembershipIDRegexp = keypath.GetCompiledKeyspaceGroupIDRegexp()
 	kgm.initialize()
 	return kgm
@@ -419,6 +426,10 @@ func NewKeyspaceGroupManager(
 
 // Initialize this KeyspaceGroupManager
 func (kgm *KeyspaceGroupManager) Initialize() error {
+	if err := kgm.initStorageBackend(); err != nil {
+		log.Error("failed to initialize tso storage backend", zap.Error(err))
+		return err
+	}
 	if err := kgm.InitializeTSOServerWatchLoop(); err != nil {
 		log.Error("failed to initialize tso server watch loop", zap.Error(err))
 		kgm.Close() // Close the manager to clean up the allocated resources.
@@ -457,6 +468,31 @@ func (kgm *KeyspaceGroupManager) Close() {
 // GetServiceConfig returns the service config.
 func (kgm *KeyspaceGroupManager) GetServiceConfig() ServiceConfig {
 	return kgm.cfg
+}
+
+func (kgm *KeyspaceGroupManager) initStorageBackend() error {
+	switch kgm.backend {
+	case StorageBackendEtcd:
+		kgm.etcdStorage = endpoint.NewStorageEndpoint(
+			kv.NewEtcdKVBase(kgm.etcdClient), nil)
+		kgm.storage = kgm.etcdStorage
+		log.Info("tso storage backend initialized", zap.String("backend", string(kgm.backend)))
+		return nil
+	case StorageBackendS3:
+		store, err := newS3RecordStore(kgm.ctx, kgm.cfg.GetTSOS3Config(), keypath.ClusterID())
+		if err != nil {
+			return err
+		}
+		kgm.s3Store = store
+		kgm.storage = newS3TSOStorage(store, nil)
+		log.Info("tso storage backend initialized",
+			zap.String("backend", string(kgm.backend)),
+			zap.String("bucket", kgm.cfg.GetTSOS3Config().Bucket),
+			zap.String("prefix", store.prefix))
+		return nil
+	default:
+		return perrors.Errorf("unsupported tso storage backend %s", kgm.backend)
+	}
 }
 
 // InitializeTSOServerWatchLoop initializes the watch loop monitoring the path for storing the
@@ -750,7 +786,7 @@ func (kgm *KeyspaceGroupManager) updateKeyspaceGroup(group *endpoint.KeyspaceGro
 		zap.String("participant-name", uniqueName),
 		zap.Uint64("participant-id", uniqueID))
 	// Initialize the participant info to join the primary election.
-	participant := member.NewParticipant(kgm.etcdClient, keypath.MsParam{
+	baseParticipant := member.NewParticipant(kgm.etcdClient, keypath.MsParam{
 		ServiceName: mcs.TSOServiceName,
 		GroupID:     group.ID,
 	})
@@ -759,7 +795,11 @@ func (kgm *KeyspaceGroupManager) updateKeyspaceGroup(group *endpoint.KeyspaceGro
 		Id:         uniqueID, // id is unique among all participants
 		ListenUrls: []string{kgm.cfg.GetAdvertiseListenAddr()},
 	}
-	participant.InitInfo(p, "keyspace group primary election")
+	baseParticipant.InitInfo(p, "keyspace group primary election")
+	var electionMember member.Election = baseParticipant
+	if kgm.backend == StorageBackendS3 {
+		electionMember = newS3Participant(baseParticipant, kgm.s3Store, group.ID, kgm.cfg.GetLease())
+	}
 	// If the keyspace group is in split, we should ensure that the primary elected by the new keyspace group
 	// is always on the same TSO Server node as the primary of the old keyspace group, and this constraint cannot
 	// be broken until the entire split process is completed.
@@ -774,12 +814,18 @@ func (kgm *KeyspaceGroupManager) updateKeyspaceGroup(group *endpoint.KeyspaceGro
 			kgm.groupUpdateRetryList[group.ID] = group
 			return
 		}
-		participant.SetCampaignChecker(func(*election.Leadership) bool {
-			return splitSourceAM.GetMember().IsServing()
-		})
+		if checker, ok := electionMember.(campaignChecker); ok {
+			checker.SetCampaignChecker(func(*election.Leadership) bool {
+				return splitSourceAM.GetMember().IsServing()
+			})
+		}
 	}
 	// Initialize all kinds of maps.
-	allocator := NewAllocator(kgm.ctx, group.ID, participant, kgm.storage, kgm.cfg)
+	allocatorStorage := kgm.storage
+	if kgm.backend == StorageBackendS3 {
+		allocatorStorage = newS3TSOStorage(kgm.s3Store, electionMember.(*s3Participant))
+	}
+	allocator := NewAllocator(kgm.ctx, group.ID, electionMember, allocatorStorage, kgm.cfg)
 	allocator.startPrimaryElectionLoop()
 	log.Info("created tso allocator",
 		zap.Uint32("keyspace-group-id", group.ID))
@@ -909,7 +955,9 @@ func (kgm *KeyspaceGroupManager) updateKeyspaceGroupMembership(
 	if oldGroup != nil {
 		// SplitTarget -> !Splitting
 		if oldGroup.IsSplitTarget() && !newGroup.IsSplitting() {
-			kgm.allocators[groupID].GetMember().(*member.Participant).SetCampaignChecker(nil)
+			if checker, ok := kgm.allocators[groupID].GetMember().(campaignChecker); ok {
+				checker.SetCampaignChecker(nil)
+			}
 			splitTime := kgm.splittingGroups[groupID]
 			delete(kgm.splittingGroups, groupID)
 			kgm.metrics.splitTargetGauge.Dec()
@@ -1345,11 +1393,7 @@ mergeLoop:
 		// Check if the keyspace group primaries in the merge map are all gone.
 		if len(mergeMap) != 0 {
 			for id := range mergeMap {
-				electionPath := keypath.ElectionPath(&keypath.MsParam{
-					ServiceName: mcs.TSOServiceName,
-					GroupID:     id,
-				})
-				val, err := kgm.storage.Load(electionPath)
+				gone, err := kgm.isPrimaryGone(id)
 				if err != nil {
 					log.Error("failed to check if the keyspace group primary in the merge list has gone",
 						zap.String("member", kgm.tsoServiceID.ServiceAddr),
@@ -1360,7 +1404,7 @@ mergeLoop:
 						zap.Error(err))
 					continue
 				}
-				if len(val) == 0 {
+				if gone {
 					delete(mergeMap, id)
 				}
 			}
@@ -1431,6 +1475,44 @@ mergeLoop:
 			zap.Uint32s("merge-list", mergeList),
 			zap.Time("merged-ts", mergedTS))
 		return
+	}
+}
+
+func (kgm *KeyspaceGroupManager) isPrimaryGone(groupID uint32) (bool, error) {
+	switch kgm.backend {
+	case StorageBackendEtcd:
+		if kgm.etcdStorage == nil {
+			return false, perrors.New("etcd storage is not initialized")
+		}
+		electionPath := keypath.ElectionPath(&keypath.MsParam{
+			ServiceName: mcs.TSOServiceName,
+			GroupID:     groupID,
+		})
+		val, err := kgm.etcdStorage.Load(electionPath)
+		if err != nil {
+			return false, err
+		}
+		return len(val) == 0, nil
+	case StorageBackendS3:
+		if kgm.s3Store == nil {
+			return false, perrors.New("s3 store is not initialized")
+		}
+		record, _, err := kgm.s3Store.load(kgm.ctx, groupID)
+		if err != nil {
+			if errors.Is(err, errS3ObjectNotFound) {
+				return true, nil
+			}
+			return false, err
+		}
+		if record.Primary == nil || record.Primary.ID == 0 {
+			return true, nil
+		}
+		if record.Primary.expired(time.Now()) {
+			return true, nil
+		}
+		return false, nil
+	default:
+		return false, perrors.Errorf("unsupported tso storage backend %s", kgm.backend)
 	}
 }
 
