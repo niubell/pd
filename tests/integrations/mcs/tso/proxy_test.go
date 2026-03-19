@@ -46,7 +46,7 @@ type tsoProxyTestSuite struct {
 	cluster          *tests.TestCluster
 	leader           *tests.TestServer
 	backendEndpoints string
-	tsoCluster       *tests.TestTSOCluster
+	tsoCluster       tsoTestCluster
 	defaultReq       *pdpb.TsoRequest
 	streams          []pdpb.PD_TsoClient
 	cleanupFuncs     []testutil.CleanupFunc
@@ -73,7 +73,7 @@ func (s *tsoProxyTestSuite) SetupSuite() {
 	re.NoError(s.leader.BootstrapCluster())
 
 	// Create a TSO cluster with 2 servers
-	s.tsoCluster, err = tests.NewTestTSOCluster(s.ctx, 2, s.backendEndpoints)
+	s.tsoCluster, err = newTSOTestCluster(s.ctx, 2, s.backendEndpoints)
 	re.NoError(err)
 	s.tsoCluster.WaitForDefaultPrimaryServing(re)
 

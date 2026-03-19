@@ -36,13 +36,10 @@ import (
 	clierrs "github.com/tikv/pd/client/errs"
 	"github.com/tikv/pd/client/opt"
 	"github.com/tikv/pd/client/pkg/caller"
-	"github.com/tikv/pd/pkg/election"
 	"github.com/tikv/pd/pkg/errs"
 	"github.com/tikv/pd/pkg/keyspace"
 	"github.com/tikv/pd/pkg/keyspace/constant"
-	tso "github.com/tikv/pd/pkg/mcs/tso/server"
 	mcs "github.com/tikv/pd/pkg/mcs/utils/constant"
-	"github.com/tikv/pd/pkg/member"
 	"github.com/tikv/pd/pkg/mock/mockid"
 	"github.com/tikv/pd/pkg/storage/endpoint"
 	"github.com/tikv/pd/pkg/utils/etcdutil"
@@ -67,7 +64,7 @@ type tsoKeyspaceGroupManagerTestSuite struct {
 	// pdLeaderServer is the leader server of the PD cluster.
 	pdLeaderServer *tests.TestServer
 	// tsoCluster is the TSO service cluster.
-	tsoCluster *tests.TestTSOCluster
+	tsoCluster tsoTestCluster
 
 	allocator *mockid.IDAllocator
 }
@@ -85,7 +82,7 @@ func TestTSOKeyspaceGroupManagerSuite(t *testing.T) {
 
 func (suite *tsoKeyspaceGroupManagerTestSuite) SetupSuite() {
 	re := suite.Require()
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller", `return(true)`))
+	enableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller", `return(true)`)
 
 	var err error
 	suite.ctx, suite.cancel = context.WithCancel(context.Background())
@@ -97,7 +94,7 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) SetupSuite() {
 	re.NotEmpty(leaderName)
 	suite.pdLeaderServer = suite.cluster.GetServer(leaderName)
 	re.NoError(suite.pdLeaderServer.BootstrapCluster())
-	suite.tsoCluster, err = tests.NewTestTSOCluster(suite.ctx, 2, suite.pdLeaderServer.GetAddr())
+	suite.tsoCluster, err = newTSOTestCluster(suite.ctx, 2, suite.pdLeaderServer.GetAddr())
 	re.NoError(err)
 	suite.allocator = mockid.NewIDAllocator()
 	err = suite.allocator.SetBase(uint64(time.Now().Second()))
@@ -108,7 +105,7 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TearDownSuite() {
 	suite.cancel()
 	suite.tsoCluster.Destroy()
 	suite.cluster.Destroy()
-	suite.Require().NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller"))
+	disableGoTSOFailpoint(suite.Require(), "github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller")
 }
 
 func (suite *tsoKeyspaceGroupManagerTestSuite) TearDownTest() {
@@ -141,7 +138,7 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TestWatchFailed() {
 		cli.Close()
 	}()
 	servers := suite.tsoCluster.GetServers()
-	serverList := make([]*tso.Server, 0)
+	serverList := make([]tsoTestServer, 0)
 	for _, s := range servers {
 		serverList = append(serverList, s)
 	}
@@ -198,10 +195,9 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TestWatchFailed() {
 	primaryAddress, secondAddress := checkFn(keyspaceGroupID, keyspaceIDs[0], serverList[0].GetAddr(), nil)
 	re.NotEmpty(secondAddress)
 	// make the second tso can't fetch the latest changes
-	point := fmt.Sprintf("return(\"%s\")", secondAddress)
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/SkipKeyspaceWatch", point))
+	re.NoError(suite.tsoCluster.GetServer(secondAddress).PauseKeyspaceWatch(true))
 	defer func() {
-		re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/SkipKeyspaceWatch"))
+		re.NoError(suite.tsoCluster.GetServer(secondAddress).PauseKeyspaceWatch(false))
 	}()
 	// split keyspaceID-1 and keyspaceID-2 into new keyspace group
 	newGroupID := suite.allocID()
@@ -504,19 +500,13 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TestTSOKeyspaceGroupSplitElection
 	})
 	// Check if the primary of the keyspace group `oldID` and `newID` are the same.
 	re.Equal(primary1.GetServingUrls(), primary2.GetServingUrls())
-	// Resign and block the primary of the keyspace group `oldID` from being elected.
-	primary1.(*member.Participant).SetCampaignChecker(func(*election.Leadership) bool {
-		return false
-	})
-	primary1.Resign()
-	// The primary of the keyspace group `newID` should be resigned also.
+	oldPrimaryAddr := primary1.GetServingUrls()[0]
+	suite.tsoCluster.DestroyServer(oldPrimaryAddr)
 	testutil.Eventually(re, func() bool {
-		return primary2.IsServing() == false
-	})
-	// Check if the primary of the keyspace group `oldID` and `newID` are the same again.
-	primary1.(*member.Participant).SetCampaignChecker(nil)
-	testutil.Eventually(re, func() bool {
-		return len(primary1.GetServingUrls()) > 0 && len(primary2.GetServingUrls()) > 0
+		return len(primary1.GetServingUrls()) > 0 &&
+			len(primary2.GetServingUrls()) > 0 &&
+			primary1.GetServingUrls()[0] != oldPrimaryAddr &&
+			primary1.GetServingUrls()[0] == primary2.GetServingUrls()[0]
 	})
 	re.Equal(primary1.GetServingUrls(), primary2.GetServingUrls())
 	// Wait for the keyspace groups to finish the split.
@@ -553,12 +543,12 @@ func waitFinishSplit(
 func (suite *tsoKeyspaceGroupManagerTestSuite) TestTSOKeyspaceGroupSplitClient() {
 	re := suite.Require()
 	// Enable the failpoint to slow down the system time to test whether the TSO is monotonic.
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/systemTimeSlow", `return(true)`))
+	enableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/systemTimeSlow", `return(true)`)
 
 	// Enable the failpoint to delay before checking election member
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/delayBeforeCheckingElectionMember", `return()`))
+	enableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/delayBeforeCheckingElectionMember", `return()`)
 	defer func() {
-		re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/delayBeforeCheckingElectionMember"))
+		disableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/delayBeforeCheckingElectionMember")
 	}()
 
 	// Create the keyspace group `oldID` with keyspaces [777, 888, 999].
@@ -589,7 +579,7 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TestTSOKeyspaceGroupSplitClient()
 	waitFinishSplit(re, suite.pdLeaderServer, oldID, newID, []uint32{777}, []uint32{888, 999})
 	// Stop the client.
 	cancel()
-	re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/systemTimeSlow"))
+	disableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/systemTimeSlow")
 }
 
 func (suite *tsoKeyspaceGroupManagerTestSuite) dispatchClient(
@@ -686,7 +676,7 @@ func TestTwiceSplitKeyspaceGroup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/keyspace/acceleratedAllocNodes", `return(true)`))
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller", `return(true)`))
+	enableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller", `return(true)`)
 
 	// Init PD config but not start.
 	tc, err := tests.NewTestClusterWithKeyspaceGroup(ctx, 1, func(conf *config.Config, _ string) {
@@ -706,7 +696,7 @@ func TestTwiceSplitKeyspaceGroup(t *testing.T) {
 	leaderServer := tc.GetLeaderServer()
 	re.NoError(leaderServer.BootstrapCluster())
 
-	tsoCluster, err := tests.NewTestTSOCluster(ctx, 2, pdAddr)
+	tsoCluster, err := newTSOTestCluster(ctx, 2, pdAddr)
 	re.NoError(err)
 	defer tsoCluster.Destroy()
 	tsoCluster.WaitForDefaultPrimaryServing(re)
@@ -741,7 +731,7 @@ func TestTwiceSplitKeyspaceGroup(t *testing.T) {
 	re.False(kg1.IsSplitting())
 	re.False(kg2.IsSplitting())
 
-	re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller"))
+	disableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller")
 	re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/keyspace/acceleratedAllocNodes"))
 }
 
@@ -826,23 +816,37 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TestTSOKeyspaceGroupMergeClient()
 		MergeList: []uint32{id},
 	})
 	// Wait for the default keyspace group to finish the merge.
-	waitFinishMerge(re, suite.pdLeaderServer, constant.DefaultKeyspaceGroupID, []uint32{4444, 5555, 6666})
+	suite.waitFinishMerge(re, suite.pdLeaderServer, constant.DefaultKeyspaceGroupID, []uint32{4444, 5555, 6666})
 	// Stop the client.
 	cancel()
 }
 
-func waitFinishMerge(
+func (suite *tsoKeyspaceGroupManagerTestSuite) waitFinishMerge(
 	re *require.Assertions,
 	server *tests.TestServer,
 	mergeTargetID uint32,
 	keyspaces []uint32,
 ) {
 	var kg *endpoint.KeyspaceGroup
-	testutil.Eventually(re, func() bool {
+	deadline := time.Now().Add(time.Minute)
+	for time.Now().Before(deadline) {
 		kg = handlersutil.MustLoadKeyspaceGroupByID(re, server, mergeTargetID)
 		re.Equal(mergeTargetID, kg.ID)
-		return !kg.IsMergeTarget()
-	})
+		if !kg.IsMergeTarget() {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if kg == nil || kg.IsMergeTarget() {
+		kg = handlersutil.MustLoadKeyspaceGroupByID(re, server, mergeTargetID)
+		re.FailNowf(
+			"waitFinishMerge",
+			"merge target %d did not finish within 1m\n%s",
+			mergeTargetID,
+			describeMergeTimeoutState(suite.tsoCluster, server, kg),
+		)
+		return
+	}
 	// If the merge is finished, the target keyspace group should contain all the keyspaces.
 	for _, keyspaceID := range keyspaces {
 		re.Contains(kg.Keyspaces, keyspaceID)
@@ -852,7 +856,7 @@ func waitFinishMerge(
 func (suite *tsoKeyspaceGroupManagerTestSuite) TestTSOKeyspaceGroupMergeBeforeInitTSO() {
 	re := suite.Require()
 	// Make sure the TSO of keyspace group `id` won't be initialized before it's merged.
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/failedToSaveTimestamp", `return(true)`))
+	enableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/failedToSaveTimestamp", `return(true)`)
 	// Request the TSO for the default keyspace concurrently via client.
 	id := suite.allocID()
 	cancel := suite.dispatchClient(re, constant.DefaultKeyspaceID, constant.DefaultKeyspaceGroupID)
@@ -872,10 +876,10 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TestTSOKeyspaceGroupMergeBeforeIn
 		MergeList: []uint32{id},
 	})
 	// Wait for the default keyspace group to finish the merge.
-	waitFinishMerge(re, suite.pdLeaderServer, constant.DefaultKeyspaceGroupID, []uint32{7777, 8888, 9999})
+	suite.waitFinishMerge(re, suite.pdLeaderServer, constant.DefaultKeyspaceGroupID, []uint32{7777, 8888, 9999})
 	// Stop the client.
 	cancel()
-	re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/failedToSaveTimestamp"))
+	disableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/failedToSaveTimestamp")
 }
 
 // See https://github.com/tikv/pd/issues/6748
@@ -883,14 +887,14 @@ func TestGetTSOImmediately(t *testing.T) {
 	re := require.New(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/fastPrimaryPriorityCheck", `return(true)`))
+	enableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/fastPrimaryPriorityCheck", `return(true)`)
 	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/keyspace/acceleratedAllocNodes", `return(true)`))
-	re.NoError(failpoint.Enable("github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller", `return(true)`))
+	enableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller", `return(true)`)
 	re.NoError(failpoint.Enable("github.com/tikv/pd/server/skipKeyspaceRegionCheck", "return"))
 	defer func() {
-		re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/fastPrimaryPriorityCheck"))
+		disableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/fastPrimaryPriorityCheck")
 		re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/keyspace/acceleratedAllocNodes"))
-		re.NoError(failpoint.Disable("github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller"))
+		disableGoTSOFailpoint(re, "github.com/tikv/pd/pkg/tso/fastGroupSplitPatroller")
 		re.NoError(failpoint.Disable("github.com/tikv/pd/server/skipKeyspaceRegionCheck"))
 	}()
 
@@ -913,7 +917,7 @@ func TestGetTSOImmediately(t *testing.T) {
 	leaderServer := tc.GetLeaderServer()
 	re.NoError(leaderServer.BootstrapCluster())
 
-	tsoCluster, err := tests.NewTestTSOCluster(ctx, 2, pdAddr)
+	tsoCluster, err := newTSOTestCluster(ctx, 2, pdAddr)
 	re.NoError(err)
 	defer tsoCluster.Destroy()
 	tsoCluster.WaitForDefaultPrimaryServing(re)
@@ -1003,7 +1007,7 @@ func (suite *tsoKeyspaceGroupManagerTestSuite) TestKeyspaceGroupMergeIntoDefault
 		MergeAllIntoDefault: true,
 	})
 	// Wait for all the keyspace groups to be merged.
-	waitFinishMerge(re, suite.pdLeaderServer, constant.DefaultKeyspaceGroupID, keyspaces)
+	suite.waitFinishMerge(re, suite.pdLeaderServer, constant.DefaultKeyspaceGroupID, keyspaces)
 	// Check if all the keyspace groups are merged.
 	groups = handlersutil.MustLoadKeyspaceGroups(re, suite.pdLeaderServer, "0", "0")
 	re.Len(groups, 1)

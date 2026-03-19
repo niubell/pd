@@ -1,0 +1,11 @@
+name = "tso-1"
+backend-endpoints = "http://127.0.0.1:2379"
+listen-addr = "http://127.0.0.1:3379"
+advertise-listen-addr = "http://127.0.0.1:3379"
+lease = 5
+tso-save-interval = "5s"
+tso-update-physical-interval = "50ms"
+max-gap-reset-ts = "24h"
+
+[log]
+level = "info"

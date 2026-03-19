@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package pdpb;
+
+message Timestamp {
+    int64 physical = 1;
+    int64 logical = 2;
+    uint32 suffix_bits = 3;
+}

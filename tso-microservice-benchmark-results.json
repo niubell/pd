@@ -1,0 +1,576 @@
+{
+  "generated_at": "2026-03-19T11:21:02.245187+08:00",
+  "host": {
+    "hostname": "localhost",
+    "go_os": "darwin",
+    "go_arch": "arm64",
+    "cpus": 10,
+    "go_version": "go1.25.6"
+  },
+  "parameters": {
+    "rounds": 3,
+    "warmup": 3000000000,
+    "duration": 10000000000,
+    "workers": [
+      64,
+      256,
+      1024
+    ],
+    "sample_nth": 1024,
+    "cluster_id": 1511506386
+  },
+  "binaries": {
+    "go": "Release Version: v9.0.0-beta.2.pre-277-ga1f2017a6-dirty\nEdition: Community\nKernel Type: Classic\nGit Commit Hash: a1f2017a6c01f686a2f0c365d23b570c30c7d604\nGit Branch: feature-tso-rs\nUTC Build Time:  2026-03-19 03:01:55",
+    "rust": "Error: error: unexpected argument '--version' found\n\nUsage: tso-server-rs [OPTIONS]\n\nFor more information, try '--help'. (exit status 1)"
+  },
+  "runs": [
+    {
+      "implementation": "go",
+      "round": 1,
+      "workers": 64,
+      "started_at": "2026-03-19T11:21:02.378321+08:00",
+      "stats": {
+        "requests": 3105968,
+        "duration": 10000334958,
+        "qps": 310586.39666017477,
+        "average_latency_ms": 0.20595878408824558,
+        "p50_latency_ms": 0.152666,
+        "p95_latency_ms": 0.419167,
+        "p99_latency_ms": 1.014625,
+        "max_latency_ms": 124.480208,
+        "samples": 3008,
+        "over_1ms": 31269,
+        "over_2ms": 10965,
+        "over_5ms": 2540,
+        "over_10ms": 822,
+        "over_20ms": 255
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 1,
+      "workers": 64,
+      "started_at": "2026-03-19T11:21:16.010397+08:00",
+      "stats": {
+        "requests": 2655608,
+        "duration": 10000184792,
+        "qps": 265555.8927395469,
+        "average_latency_ms": 0.24090489810657295,
+        "p50_latency_ms": 0.185584,
+        "p95_latency_ms": 0.405625,
+        "p99_latency_ms": 1.178083,
+        "max_latency_ms": 116.586042,
+        "samples": 2556,
+        "over_1ms": 33064,
+        "over_2ms": 13525,
+        "over_5ms": 3634,
+        "over_10ms": 1361,
+        "over_20ms": 457
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 2,
+      "workers": 64,
+      "started_at": "2026-03-19T11:21:29.612557+08:00",
+      "stats": {
+        "requests": 2698443,
+        "duration": 10000169209,
+        "qps": 269839.7340688438,
+        "average_latency_ms": 0.23707366217704062,
+        "p50_latency_ms": 0.188458,
+        "p95_latency_ms": 0.407417,
+        "p99_latency_ms": 1.2515,
+        "max_latency_ms": 162.150583,
+        "samples": 2608,
+        "over_1ms": 31242,
+        "over_2ms": 13136,
+        "over_5ms": 2957,
+        "over_10ms": 1045,
+        "over_20ms": 238
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 2,
+      "workers": 64,
+      "started_at": "2026-03-19T11:21:43.735127+08:00",
+      "stats": {
+        "requests": 3578718,
+        "duration": 10000360792,
+        "qps": 357858.88873758144,
+        "average_latency_ms": 0.1787410385146301,
+        "p50_latency_ms": 0.1425,
+        "p95_latency_ms": 0.3335,
+        "p99_latency_ms": 0.699125,
+        "max_latency_ms": 66.543208,
+        "samples": 3456,
+        "over_1ms": 23333,
+        "over_2ms": 7596,
+        "over_5ms": 966,
+        "over_10ms": 324,
+        "over_20ms": 98
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 3,
+      "workers": 64,
+      "started_at": "2026-03-19T11:21:57.974037+08:00",
+      "stats": {
+        "requests": 3608026,
+        "duration": 10000475875,
+        "qps": 360785.43112329644,
+        "average_latency_ms": 0.17728970967448685,
+        "p50_latency_ms": 0.141792,
+        "p95_latency_ms": 0.343,
+        "p99_latency_ms": 0.828625,
+        "max_latency_ms": 45.925709,
+        "samples": 3495,
+        "over_1ms": 23037,
+        "over_2ms": 7254,
+        "over_5ms": 1056,
+        "over_10ms": 282,
+        "over_20ms": 52
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 3,
+      "workers": 64,
+      "started_at": "2026-03-19T11:22:11.443496+08:00",
+      "stats": {
+        "requests": 2865736,
+        "duration": 10000252291,
+        "qps": 286566.37018838985,
+        "average_latency_ms": 0.22323420043681624,
+        "p50_latency_ms": 0.182875,
+        "p95_latency_ms": 0.367333,
+        "p99_latency_ms": 0.845209,
+        "max_latency_ms": 69.555958,
+        "samples": 2753,
+        "over_1ms": 28527,
+        "over_2ms": 10848,
+        "over_5ms": 1729,
+        "over_10ms": 396,
+        "over_20ms": 51
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 1,
+      "workers": 256,
+      "started_at": "2026-03-19T11:22:25.649679+08:00",
+      "stats": {
+        "requests": 4918143,
+        "duration": 10000424542,
+        "qps": 491793.4213037333,
+        "average_latency_ms": 0.5203272117341851,
+        "p50_latency_ms": 0.354375,
+        "p95_latency_ms": 1.233083,
+        "p99_latency_ms": 3.065875,
+        "max_latency_ms": 114.995875,
+        "samples": 4632,
+        "over_1ms": 392256,
+        "over_2ms": 110385,
+        "over_5ms": 25550,
+        "over_10ms": 5048,
+        "over_20ms": 1233
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 1,
+      "workers": 256,
+      "started_at": "2026-03-19T11:22:39.157425+08:00",
+      "stats": {
+        "requests": 4830204,
+        "duration": 10000577250,
+        "qps": 482992.51925682597,
+        "average_latency_ms": 0.5298649908788531,
+        "p50_latency_ms": 0.403166,
+        "p95_latency_ms": 1.08525,
+        "p99_latency_ms": 2.528583,
+        "max_latency_ms": 330.17825,
+        "samples": 4608,
+        "over_1ms": 261358,
+        "over_2ms": 78787,
+        "over_5ms": 15731,
+        "over_10ms": 4896,
+        "over_20ms": 2067
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 2,
+      "workers": 256,
+      "started_at": "2026-03-19T11:22:53.003829+08:00",
+      "stats": {
+        "requests": 5009318,
+        "duration": 10000429167,
+        "qps": 500910.30258281715,
+        "average_latency_ms": 0.5109358335805393,
+        "p50_latency_ms": 0.393041,
+        "p95_latency_ms": 1.019333,
+        "p99_latency_ms": 2.494917,
+        "max_latency_ms": 65.66825,
+        "samples": 4794,
+        "over_1ms": 277967,
+        "over_2ms": 79139,
+        "over_5ms": 16678,
+        "over_10ms": 4448,
+        "over_20ms": 858
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 2,
+      "workers": 256,
+      "started_at": "2026-03-19T11:23:06.978866+08:00",
+      "stats": {
+        "requests": 4887608,
+        "duration": 10000517709,
+        "qps": 488735.4977234209,
+        "average_latency_ms": 0.5236638250606431,
+        "p50_latency_ms": 0.346792,
+        "p95_latency_ms": 1.233625,
+        "p99_latency_ms": 3.455708,
+        "max_latency_ms": 64.010458,
+        "samples": 4610,
+        "over_1ms": 426133,
+        "over_2ms": 108083,
+        "over_5ms": 20398,
+        "over_10ms": 4224,
+        "over_20ms": 527
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 3,
+      "workers": 256,
+      "started_at": "2026-03-19T11:23:21.025069+08:00",
+      "stats": {
+        "requests": 5023915,
+        "duration": 10000400791,
+        "qps": 502371.3654078087,
+        "average_latency_ms": 0.5094669737949388,
+        "p50_latency_ms": 0.363792,
+        "p95_latency_ms": 1.187167,
+        "p99_latency_ms": 2.799083,
+        "max_latency_ms": 29.398584,
+        "samples": 4833,
+        "over_1ms": 428531,
+        "over_2ms": 102172,
+        "over_5ms": 16291,
+        "over_10ms": 1795,
+        "over_20ms": 211
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 3,
+      "workers": 256,
+      "started_at": "2026-03-19T11:23:34.897918+08:00",
+      "stats": {
+        "requests": 5162707,
+        "duration": 10000326042,
+        "qps": 516253.86795563844,
+        "average_latency_ms": 0.49574352190352855,
+        "p50_latency_ms": 0.383625,
+        "p95_latency_ms": 0.977208,
+        "p99_latency_ms": 2.280334,
+        "max_latency_ms": 88.423875,
+        "samples": 4882,
+        "over_1ms": 252515,
+        "over_2ms": 76529,
+        "over_5ms": 18754,
+        "over_10ms": 4510,
+        "over_20ms": 1085
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 1,
+      "workers": 1024,
+      "started_at": "2026-03-19T11:23:49.143135+08:00",
+      "stats": {
+        "requests": 4652487,
+        "duration": 10001548000,
+        "qps": 465176.69064828765,
+        "average_latency_ms": 2.200088830367715,
+        "p50_latency_ms": 1.61025,
+        "p95_latency_ms": 5.529416,
+        "p99_latency_ms": 7.99575,
+        "max_latency_ms": 41.813667,
+        "samples": 4096,
+        "over_1ms": 2665486,
+        "over_2ms": 2143054,
+        "over_5ms": 379238,
+        "over_10ms": 22585,
+        "over_20ms": 1121
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 1,
+      "workers": 1024,
+      "started_at": "2026-03-19T11:24:03.41397+08:00",
+      "stats": {
+        "requests": 6416652,
+        "duration": 10001288958,
+        "qps": 641582.5027100472,
+        "average_latency_ms": 1.595568479092212,
+        "p50_latency_ms": 1.291417,
+        "p95_latency_ms": 3.910625,
+        "p99_latency_ms": 6.889834,
+        "max_latency_ms": 75.390542,
+        "samples": 6128,
+        "over_1ms": 4011423,
+        "over_2ms": 1515975,
+        "over_5ms": 171018,
+        "over_10ms": 25957,
+        "over_20ms": 2121
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 2,
+      "workers": 1024,
+      "started_at": "2026-03-19T11:24:17.444804+08:00",
+      "stats": {
+        "requests": 6224601,
+        "duration": 10001561333,
+        "qps": 622362.9284221878,
+        "average_latency_ms": 1.6447651376928416,
+        "p50_latency_ms": 1.300333,
+        "p95_latency_ms": 4.481875,
+        "p99_latency_ms": 9.950459,
+        "max_latency_ms": 97.3495,
+        "samples": 5308,
+        "over_1ms": 3896153,
+        "over_2ms": 1516697,
+        "over_5ms": 204296,
+        "over_10ms": 32308,
+        "over_20ms": 3218
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 2,
+      "workers": 1024,
+      "started_at": "2026-03-19T11:24:31.723979+08:00",
+      "stats": {
+        "requests": 4804489,
+        "duration": 10001880167,
+        "qps": 480358.5845641136,
+        "average_latency_ms": 2.130903348717418,
+        "p50_latency_ms": 1.228292,
+        "p95_latency_ms": 5.422333,
+        "p99_latency_ms": 7.718375,
+        "max_latency_ms": 217.226042,
+        "samples": 4096,
+        "over_1ms": 2643453,
+        "over_2ms": 2186583,
+        "over_5ms": 340484,
+        "over_10ms": 19384,
+        "over_20ms": 3662
+      }
+    },
+    {
+      "implementation": "go",
+      "round": 3,
+      "workers": 1024,
+      "started_at": "2026-03-19T11:24:46.185664+08:00",
+      "stats": {
+        "requests": 4898401,
+        "duration": 10001946542,
+        "qps": 489744.769123762,
+        "average_latency_ms": 2.090340698452005,
+        "p50_latency_ms": 1.341333,
+        "p95_latency_ms": 5.477958,
+        "p99_latency_ms": 7.5805,
+        "max_latency_ms": 30.712208,
+        "samples": 4096,
+        "over_1ms": 2695084,
+        "over_2ms": 2217020,
+        "over_5ms": 334455,
+        "over_10ms": 13538,
+        "over_20ms": 401
+      }
+    },
+    {
+      "implementation": "rust",
+      "round": 3,
+      "workers": 1024,
+      "started_at": "2026-03-19T11:25:00.200702+08:00",
+      "stats": {
+        "requests": 6818556,
+        "duration": 10002126542,
+        "qps": 681710.6313710543,
+        "average_latency_ms": 1.5016186205322652,
+        "p50_latency_ms": 1.20275,
+        "p95_latency_ms": 3.6315,
+        "p99_latency_ms": 6.163334,
+        "max_latency_ms": 55.616584,
+        "samples": 6144,
+        "over_1ms": 4179050,
+        "over_2ms": 1473780,
+        "over_5ms": 130245,
+        "over_10ms": 11580,
+        "over_20ms": 989
+      }
+    }
+  ],
+  "summaries": [
+    {
+      "implementation": "go",
+      "workers": 64,
+      "runs": 3,
+      "qps": {
+        "mean": 343076.90550701757,
+        "min": 310586.39666017477,
+        "max": 360785.43112329644
+      },
+      "p95_latency_ms": {
+        "mean": 0.3652223333333333,
+        "min": 0.3335,
+        "max": 0.419167
+      },
+      "p99_latency_ms": {
+        "mean": 0.8474583333333333,
+        "min": 0.699125,
+        "max": 1.014625
+      },
+      "max_latency_ms": {
+        "mean": 78.98304166666667,
+        "min": 45.925709,
+        "max": 124.480208
+      }
+    },
+    {
+      "implementation": "rust",
+      "workers": 64,
+      "runs": 3,
+      "qps": {
+        "mean": 273987.3323322602,
+        "min": 265555.8927395469,
+        "max": 286566.37018838985
+      },
+      "p95_latency_ms": {
+        "mean": 0.3934583333333334,
+        "min": 0.367333,
+        "max": 0.407417
+      },
+      "p99_latency_ms": {
+        "mean": 1.0915973333333333,
+        "min": 0.845209,
+        "max": 1.2515
+      },
+      "max_latency_ms": {
+        "mean": 116.09752766666668,
+        "min": 69.555958,
+        "max": 162.150583
+      }
+    },
+    {
+      "implementation": "go",
+      "workers": 256,
+      "runs": 3,
+      "qps": {
+        "mean": 494300.09481165436,
+        "min": 488735.4977234209,
+        "max": 502371.3654078087
+      },
+      "p95_latency_ms": {
+        "mean": 1.2179583333333333,
+        "min": 1.187167,
+        "max": 1.233625
+      },
+      "p99_latency_ms": {
+        "mean": 3.1068886666666664,
+        "min": 2.799083,
+        "max": 3.455708
+      },
+      "max_latency_ms": {
+        "mean": 69.46830566666667,
+        "min": 29.398584,
+        "max": 114.995875
+      }
+    },
+    {
+      "implementation": "rust",
+      "workers": 256,
+      "runs": 3,
+      "qps": {
+        "mean": 500052.2299317606,
+        "min": 482992.51925682597,
+        "max": 516253.86795563844
+      },
+      "p95_latency_ms": {
+        "mean": 1.0272636666666666,
+        "min": 0.977208,
+        "max": 1.08525
+      },
+      "p99_latency_ms": {
+        "mean": 2.4346113333333332,
+        "min": 2.280334,
+        "max": 2.528583
+      },
+      "max_latency_ms": {
+        "mean": 161.42345833333334,
+        "min": 65.66825,
+        "max": 330.17825
+      }
+    },
+    {
+      "implementation": "go",
+      "workers": 1024,
+      "runs": 3,
+      "qps": {
+        "mean": 478426.6814453877,
+        "min": 465176.69064828765,
+        "max": 489744.769123762
+      },
+      "p95_latency_ms": {
+        "mean": 5.4765690000000005,
+        "min": 5.422333,
+        "max": 5.529416
+      },
+      "p99_latency_ms": {
+        "mean": 7.764875,
+        "min": 7.5805,
+        "max": 7.99575
+      },
+      "max_latency_ms": {
+        "mean": 96.58397233333334,
+        "min": 30.712208,
+        "max": 217.226042
+      }
+    },
+    {
+      "implementation": "rust",
+      "workers": 1024,
+      "runs": 3,
+      "qps": {
+        "mean": 648552.0208344298,
+        "min": 622362.9284221878,
+        "max": 681710.6313710543
+      },
+      "p95_latency_ms": {
+        "mean": 4.008,
+        "min": 3.6315,
+        "max": 4.481875
+      },
+      "p99_latency_ms": {
+        "mean": 7.667875666666666,
+        "min": 6.163334,
+        "max": 9.950459
+      },
+      "max_latency_ms": {
+        "mean": 76.11887533333334,
+        "min": 55.616584,
+        "max": 97.3495
+      }
+    }
+  ]
+}

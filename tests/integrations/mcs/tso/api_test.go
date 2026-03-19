@@ -32,7 +32,6 @@ import (
 	"github.com/tikv/pd/pkg/keyspace/constant"
 	tso "github.com/tikv/pd/pkg/mcs/tso/server"
 	apis "github.com/tikv/pd/pkg/mcs/tso/server/apis/v1"
-	"github.com/tikv/pd/pkg/member"
 	"github.com/tikv/pd/pkg/storage/endpoint"
 	"github.com/tikv/pd/pkg/utils/apiutil"
 	"github.com/tikv/pd/pkg/utils/testutil"
@@ -50,7 +49,7 @@ type tsoAPITestSuite struct {
 	ctx              context.Context
 	cancel           context.CancelFunc
 	pdCluster        *tests.TestCluster
-	tsoCluster       *tests.TestTSOCluster
+	tsoCluster       tsoTestCluster
 	backendEndpoints string
 }
 
@@ -72,14 +71,20 @@ func (suite *tsoAPITestSuite) SetupTest() {
 	pdLeaderServer := suite.pdCluster.GetServer(leaderName)
 	re.NoError(pdLeaderServer.BootstrapCluster())
 	suite.backendEndpoints = pdLeaderServer.GetAddr()
-	suite.tsoCluster, err = tests.NewTestTSOCluster(suite.ctx, 2, suite.backendEndpoints)
+	suite.tsoCluster, err = newTSOTestCluster(suite.ctx, 2, suite.backendEndpoints)
 	re.NoError(err)
 }
 
 func (suite *tsoAPITestSuite) TearDownTest() {
-	suite.cancel()
-	suite.tsoCluster.Destroy()
-	suite.pdCluster.Destroy()
+	if suite.cancel != nil {
+		suite.cancel()
+	}
+	if suite.tsoCluster != nil {
+		suite.tsoCluster.Destroy()
+	}
+	if suite.pdCluster != nil {
+		suite.pdCluster.Destroy()
+	}
 }
 
 func (suite *tsoAPITestSuite) TestGetKeyspaceGroupMembers() {
@@ -95,7 +100,7 @@ func (suite *tsoAPITestSuite) TestGetKeyspaceGroupMembers() {
 	re.True(defaultGroupMember.IsPrimary)
 	primaryMember, err := primary.GetMember(constant.DefaultKeyspaceID, constant.DefaultKeyspaceGroupID)
 	re.NoError(err)
-	re.Equal(primaryMember.(*member.Participant).GetPrimaryID(), defaultGroupMember.PrimaryID)
+	re.Equal(primaryMember.GetPrimaryID(), defaultGroupMember.PrimaryID)
 }
 
 func (suite *tsoAPITestSuite) TestForwardResetTS() {
@@ -118,7 +123,7 @@ func (suite *tsoAPITestSuite) TestForwardResetTS() {
 	re.NoError(err)
 }
 
-func mustGetKeyspaceGroupMembers(re *require.Assertions, server *tso.Server) map[uint32]*apis.KeyspaceGroupMember {
+func mustGetKeyspaceGroupMembers(re *require.Assertions, server tsoTestServer) map[uint32]*apis.KeyspaceGroupMember {
 	httpReq, err := http.NewRequest(http.MethodGet, server.GetAddr()+tsoKeyspaceGroupsPrefix+"/members", http.NoBody)
 	re.NoError(err)
 	httpResp, err := tests.TestDialClient.Do(httpReq)
@@ -147,10 +152,10 @@ func TestTSOServerStartFirst(t *testing.T) {
 	addr := cluster.GetConfig().GetClientURL()
 	ch := make(chan struct{})
 	defer close(ch)
-	clusterCh := make(chan *tests.TestTSOCluster)
+	clusterCh := make(chan tsoTestCluster)
 	defer close(clusterCh)
 	go func() {
-		tsoCluster, err := tests.NewTestTSOCluster(ctx, 2, addr)
+		tsoCluster, err := newTSOTestCluster(ctx, 2, addr)
 		re.NoError(err)
 		primary := tsoCluster.WaitForDefaultPrimaryServing(re)
 		re.NotNil(primary)
@@ -208,7 +213,7 @@ func TestForwardOnlyTSONoScheduling(t *testing.T) {
 	err = tc.RunInitialServers()
 	re.NoError(err)
 	pdAddr := tc.GetConfig().GetClientURL()
-	ttc, err := tests.NewTestTSOCluster(ctx, 2, pdAddr)
+	ttc, err := newTSOTestCluster(ctx, 2, pdAddr)
 	re.NoError(err)
 	tc.WaitLeader()
 	leaderServer := tc.GetLeaderServer()
@@ -292,10 +297,12 @@ func (suite *tsoAPITestSuite) TestHealth() {
 	testutil.Eventually(re, func() bool {
 		return s.IsServing()
 	})
-	resp, err := tests.TestDialClient.Get(s.GetConfig().GetAdvertiseListenAddr() + "/health")
-	re.NoError(err)
-	defer resp.Body.Close()
-	re.Equal(http.StatusOK, resp.StatusCode)
+	for _, path := range []string{"/health", apis.APIPathPrefix + "/health"} {
+		resp, err := tests.TestDialClient.Get(s.GetConfig().GetAdvertiseListenAddr() + path)
+		re.NoError(err)
+		defer resp.Body.Close()
+		re.Equal(http.StatusOK, resp.StatusCode)
+	}
 }
 
 // TestForwardingBehavior specifically tests the API forwarding logic.
@@ -304,7 +311,7 @@ func (suite *tsoAPITestSuite) TestForwardingBehavior() {
 
 	primary := suite.tsoCluster.WaitForDefaultPrimaryServing(re)
 	re.NotNil(primary)
-	var follower *tso.Server
+	var follower tsoTestServer
 	for _, srv := range suite.tsoCluster.GetServers() {
 		if srv.Name() != primary.Name() {
 			follower = srv

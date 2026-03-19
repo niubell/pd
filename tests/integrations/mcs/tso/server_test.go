@@ -104,7 +104,7 @@ func (suite *tsoServerTestSuite) TestTSOServerStartAndStopNormally() {
 	}()
 
 	re := suite.Require()
-	s, cleanup := tests.StartSingleTSOTestServer(suite.ctx, re, suite.backendEndpoints, tempurl.Alloc())
+	s, cleanup := startSingleTSOTestServer(suite.ctx, re, suite.backendEndpoints, tempurl.Alloc())
 
 	defer cleanup()
 	testutil.Eventually(re, func() bool {
@@ -144,7 +144,7 @@ func (suite *tsoServerTestSuite) TestParticipantStartWithAdvertiseListenAddr() {
 	err = tests.InitLogger(cfg.Log, cfg.Logger, cfg.LogProps, cfg.Security.RedactInfoLog)
 	re.NoError(err)
 
-	s, cleanup, err := tests.NewTSOTestServer(suite.ctx, cfg)
+	s, cleanup, err := newTSOTestServer(suite.ctx, cfg)
 	re.NoError(err)
 	defer cleanup()
 	testutil.Eventually(re, func() bool {
@@ -196,7 +196,7 @@ func checkTSOPath(re *require.Assertions, isKeyspaceGroupEnabled bool) {
 		re.Equal(1, getEtcdTimestampKeyNum(re, client))
 	}
 
-	_, cleanup := tests.StartSingleTSOTestServer(ctx, re, backendEndpoints, tempurl.Alloc())
+	_, cleanup := startSingleTSOTestServer(ctx, re, backendEndpoints, tempurl.Alloc())
 	defer cleanup()
 
 	if !kerneltype.IsNextGen() {
@@ -288,7 +288,7 @@ func TestForwardTSORelated(t *testing.T) {
 	re.NoError(err)
 	// Unable to use the tso-related interface without tso server
 	suite.checkUnavailableTSO(re)
-	tc, err := tests.NewTestTSOCluster(suite.ctx, 1, suite.backendEndpoints)
+	tc, err := newTSOTestCluster(suite.ctx, 1, suite.backendEndpoints)
 	re.NoError(err)
 	defer tc.Destroy()
 	tc.WaitForDefaultPrimaryServing(re)
@@ -300,7 +300,7 @@ func TestForwardTSOWhenPrimaryChanged(t *testing.T) {
 	suite := NewPDServiceForward(re)
 	defer suite.ShutDown()
 
-	tc, err := tests.NewTestTSOCluster(suite.ctx, 2, suite.backendEndpoints)
+	tc, err := newTSOTestCluster(suite.ctx, 2, suite.backendEndpoints)
 	re.NoError(err)
 	defer tc.Destroy()
 	tc.WaitForDefaultPrimaryServing(re)
@@ -341,7 +341,7 @@ func TestResignTSOPrimaryForward(t *testing.T) {
 	suite := NewPDServiceForward(re)
 	defer suite.ShutDown()
 	// TODO: test random kill primary with 3 nodes
-	tc, err := tests.NewTestTSOCluster(suite.ctx, 2, suite.backendEndpoints)
+	tc, err := newTSOTestCluster(suite.ctx, 2, suite.backendEndpoints)
 	re.NoError(err)
 	defer tc.Destroy()
 	tc.WaitForDefaultPrimaryServing(re)
@@ -368,7 +368,7 @@ func TestResignAPIPrimaryForward(t *testing.T) {
 	suite := NewPDServiceForward(re)
 	defer suite.ShutDown()
 
-	tc, err := tests.NewTestTSOCluster(suite.ctx, 2, suite.backendEndpoints)
+	tc, err := newTSOTestCluster(suite.ctx, 2, suite.backendEndpoints)
 	re.NoError(err)
 	defer tc.Destroy()
 	tc.WaitForDefaultPrimaryServing(re)
@@ -429,7 +429,7 @@ func TestForwardTSOUnexpectedToFollower3(t *testing.T) {
 
 func (suite *PDServiceForward) checkForwardTSOUnexpectedToFollower(checkTSO func()) {
 	re := suite.re
-	tc, err := tests.NewTestTSOCluster(suite.ctx, 2, suite.backendEndpoints)
+	tc, err := newTSOTestCluster(suite.ctx, 2, suite.backendEndpoints)
 	re.NoError(err)
 	tc.WaitForDefaultPrimaryServing(re)
 
@@ -511,7 +511,7 @@ func TestForwardTsoConcurrently(t *testing.T) {
 	suite := NewPDServiceForward(re)
 	defer suite.ShutDown()
 
-	tc, err := tests.NewTestTSOCluster(suite.ctx, 2, suite.backendEndpoints)
+	tc, err := newTSOTestCluster(suite.ctx, 2, suite.backendEndpoints)
 	re.NoError(err)
 	defer tc.Destroy()
 	tc.WaitForDefaultPrimaryServing(re)
@@ -545,7 +545,7 @@ func BenchmarkForwardTsoConcurrently(b *testing.B) {
 	suite := NewPDServiceForward(re)
 	defer suite.ShutDown()
 
-	tc, err := tests.NewTestTSOCluster(suite.ctx, 1, suite.backendEndpoints)
+	tc, err := newTSOTestCluster(suite.ctx, 1, suite.backendEndpoints)
 	re.NoError(err)
 	defer tc.Destroy()
 	tc.WaitForDefaultPrimaryServing(re)
@@ -595,10 +595,10 @@ type CommonTestSuite struct {
 	ctx        context.Context
 	cancel     context.CancelFunc
 	cluster    *tests.TestCluster
-	tsoCluster *tests.TestTSOCluster
+	tsoCluster tsoTestCluster
 	pdLeader   *tests.TestServer
 	// tsoDefaultPrimaryServer is the primary server of the default keyspace group
-	tsoDefaultPrimaryServer *tso.Server
+	tsoDefaultPrimaryServer tsoTestServer
 	backendEndpoints        string
 }
 
@@ -622,7 +622,7 @@ func (suite *CommonTestSuite) SetupSuite() {
 	suite.backendEndpoints = suite.pdLeader.GetAddr()
 	re.NoError(suite.pdLeader.BootstrapCluster())
 
-	suite.tsoCluster, err = tests.NewTestTSOCluster(suite.ctx, 1, suite.backendEndpoints)
+	suite.tsoCluster, err = newTSOTestCluster(suite.ctx, 1, suite.backendEndpoints)
 	re.NoError(err)
 	suite.tsoCluster.WaitForDefaultPrimaryServing(re)
 	suite.tsoDefaultPrimaryServer = suite.tsoCluster.GetPrimaryServer(constant.DefaultKeyspaceID, constant.DefaultKeyspaceGroupID)
@@ -724,7 +724,7 @@ func TestTSOServiceSwitch(t *testing.T) {
 	re.NoError(checkTSOMonotonic(ctx, pdClient, &globalLastTS, 10))
 
 	// Start TSO server
-	tsoCluster, err := tests.NewTestTSOCluster(ctx, 1, pdLeader.GetAddr())
+	tsoCluster, err := newTSOTestCluster(ctx, 1, pdLeader.GetAddr())
 	re.NoError(err)
 	tsoCluster.WaitForDefaultPrimaryServing(re)
 
